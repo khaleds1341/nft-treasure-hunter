@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NFT Treasure Hunter</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+  <style>
+    body { margin: 0; background: #0f172a; color: #fff; font-family: Arial, sans-serif;
+           display: flex; flex-direction: column; align-items: center; }
+    h1 { margin: 14px 0 6px; }
+    #bar { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+    .btn-main { padding: 10px 18px; font-size: 16px; border: none; border-radius: 8px;
+                background: #f6851b; color: #fff; cursor: pointer; }
+    .btn-main:hover { filter: brightness(1.1); }
+    .btn-main:disabled { background: #475569; cursor: default; filter: none; }
+    #saveBtn:not(:disabled) { background: #16a34a; }
+    .unsaved { color: #fde047; font-size: 15px; }
+    #walletBar { display: flex; gap: 10px; align-items: center; font-size: 14px; color: #cbd5e1;
+                 background: #1e293b; padding: 8px 14px; border-radius: 10px; margin-bottom: 6px; }
+    .btn-small { padding: 6px 10px; font-size: 13px; border: 1px solid #475569; border-radius: 6px;
+                 background: #0f172a; color: #e2e8f0; cursor: pointer; }
+    .btn-small:hover { border-color: #f6851b; }
+    .sep { color: #475569; }
+    #status { font-size: 14px; color: #cbd5e1; }
+    #inventory { display: flex; gap: 22px; margin: 6px 0 10px; font-size: 18px; align-items: center; }
+    #inventory img { width: 32px; height: 32px; vertical-align: middle; margin-right: 4px; }
+
+    /* Character creator */
+    #creator { display: flex; gap: 28px; background: #1e293b; padding: 20px 26px;
+               border-radius: 14px; align-items: flex-start; }
+    #previewBox { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #preview { background: radial-gradient(circle, #3f8f4a 0%, #14532d 100%); border-radius: 12px; }
+    .opt-row { margin-bottom: 12px; }
+    .opt-label { font-size: 14px; color: #94a3b8; margin-bottom: 6px; }
+    .opt-btns { display: flex; flex-wrap: wrap; gap: 6px; max-width: 460px; }
+    .opt { padding: 7px 12px; border-radius: 8px; border: 2px solid #334155; background: #0f172a;
+           color: #e2e8f0; cursor: pointer; font-size: 14px; }
+    .opt.sel { border-color: #f6851b; background: #3b2a1a; }
+    .opt.swatch { width: 32px; height: 32px; padding: 0; }
+    .opt.swatch.sel { border-color: #f6851b; box-shadow: 0 0 0 2px #f6851b; }
+    #letterRow { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #94a3b8; }
+    #letterInput { width: 44px; height: 40px; font-size: 24px; font-weight: bold; text-align: center;
+                   border-radius: 8px; border: 2px solid #f6851b; background: #0f172a; color: #fff; }
+    #game { display: none; }
+    #mmHint { display: none; position: fixed; top: 10px; right: 20px; z-index: 1000; background: #f6851b;
+              color: #fff; padding: 14px 18px; border-radius: 12px; font-size: 17px; font-weight: bold;
+              box-shadow: 0 4px 20px rgba(0,0,0,0.5); animation: pulse 1s infinite alternate; }
+    @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+    #editBtn { display: none; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div id="mmHint">&#8599; One-time only: click the MetaMask fox (top right) and press Confirm</div>
+  <h1>NFT Treasure Hunter</h1>
+  <div id="bar">
+    <button id="saveBtn" class="btn-main" disabled>Save to Blockchain (0)</button>
+    <span id="status">Loading...</span>
+  </div>
+  <div id="walletBar">
+    <span>Game wallet: <b id="gwAddr">...</b> <span id="gwBal"></span></span>
+    <button id="copyBtn" class="btn-small">Copy address</button>
+    <button id="topUpBtn" class="btn-small">Top up 0.01 ETH (once)</button>
+    <span class="sep">|</span>
+    <span id="mainInfo">NFTs go to: game wallet</span>
+    <button id="connectBtn" class="btn-small">Connect MetaMask</button>
+  </div>
+  <div id="inventory">
+    <span><img id="icon0" alt="">Sword: <b id="inv0">-</b> <span class="unsaved" id="pend0"></span></span>
+    <span><img id="icon1" alt="">Shield: <b id="inv1">-</b> <span class="unsaved" id="pend1"></span></span>
+    <span><img id="icon2" alt="">Gem: <b id="inv2">-</b> <span class="unsaved" id="pend2"></span></span>
+  </div>
+
+  <!-- Step 1: choose your character -->
+  <div id="creator">
+    <div id="previewBox">
+      <canvas id="preview" width="192" height="300"></canvas>
+      <div id="letterRow">Name letter: <input id="letterInput" maxlength="1"></div>
+      <button id="startBtn" class="btn-main">Start Game</button>
+    </div>
+    <div id="options"></div>
+  </div>
+
+  <!-- Step 2: the game -->
+  <div id="game"></div>
+  <button id="editBtn" class="btn-main">Change Character</button>
+
+<script>
+// =====================================================
+//  BLOCKCHAIN PART
+// =====================================================
+const CONTRACT_ADDRESS = "0xe9ba4483EcdD32430c170032Be1D3E77d20A1a2a";
+const SEPOLIA_ID = 11155111;
+const SEPOLIA_CHAIN_ID = "0xaa36a7";
+const RPC_URLS = [
+  "https://ethereum-sepolia-rpc.publicnode.com",
+  "https://sepolia.drpc.org",
+  "https://1rpc.io/sepolia",
+  "https://sepolia.gateway.tenderly.co",
+  "https://rpc.sepolia.org"
+];
+const timeout = (ms) => new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms));
+const ABI = [
+  "function saveItems(uint256 swords, uint256 shields, uint256 gems)",
+  "function balanceOf(address account, uint256 id) view returns (uint256)",
+  "function balanceOfBatch(address[] accounts, uint256[] ids) view returns (uint256[])",
+  "function safeBatchTransferFrom(address from, address to, uint256[] ids, uint256[] values, bytes data)"
+];
+const ITEM_NAMES = ["Sword", "Shield", "Gem"];
+const MIN_GAS = ethers.parseEther("0.0005");
+
+let provider = null;      // direct connection to Sepolia (no MetaMask needed)
+let gameWallet = null;    // wallet created by the game; signs automatically
+let gwContract = null;
+let mmSigner = null;      // MetaMask (optional): used once to top up, and as NFT destination
+let playerAddress = null;
+let busy = false;
+
+const statusEl = document.getElementById("status");
+function setStatus(text) { statusEl.textContent = text; }
+const short = a => a.slice(0, 6) + "..." + a.slice(-4);
+
+// ---------- start-up: connect to Sepolia and load the game wallet ----------
+async function initChain() {
+  setStatus("Connecting to Sepolia...");
+  for (const url of RPC_URLS) {
+    try {
+      const p = new ethers.JsonRpcProvider(url, SEPOLIA_ID, { staticNetwork: true });
+      await Promise.race([p.getBlockNumber(), timeout(6000)]);
+      provider = p; console.log("Using RPC:", url); break;
+    } catch (e) { console.warn("RPC failed:", url, e); }
+  }
+  // Fallback: use MetaMask's connection only to READ and to BROADCAST (no confirm needed)
+  if (!provider && window.ethereum) {
+    try {
+      await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: SEPOLIA_CHAIN_ID }] });
+      provider = new ethers.BrowserProvider(window.ethereum);
+      await provider.getBlockNumber();
+      console.log("Using MetaMask connection for reading/broadcasting");
+    } catch (e) { console.warn("MetaMask fallback failed", e); provider = null; }
+  }
+  if (!provider) { setStatus("Could not reach Sepolia - check your internet and press F5"); return; }
+
+  let key = null;
+  try { key = localStorage.getItem("nth-gamewallet"); } catch (e) {}
+  if (!key) {
+    key = ethers.Wallet.createRandom().privateKey;
+    try { localStorage.setItem("nth-gamewallet", key); } catch (e) {}
+  }
+  gameWallet = new ethers.Wallet(key, provider);
+  gwContract = new ethers.Contract(CONTRACT_ADDRESS, ABI, gameWallet);
+  try { playerAddress = localStorage.getItem("nth-player") || null; } catch (e) {}
+
+  document.getElementById("gwAddr").textContent = short(gameWallet.address);
+  updateDestination();
+  setStatus("Ready - collect items, then click Save");
+  await refreshAll();
+}
+
+async function refreshAll() {
+  try { await updateGameWalletBalance(); } catch (e) { console.warn(e); }
+  await loadInventory();
+}
+
+async function updateGameWalletBalance() {
+  if (!gameWallet) return;
+  const bal = await provider.getBalance(gameWallet.address);
+  document.getElementById("gwBal").textContent = "(" + Number(ethers.formatEther(bal)).toFixed(4) + " ETH)";
+  return bal;
+}
+
+// NFTs owned = in your MetaMask wallet (if set) + still in the game wallet
+// One batch request per wallet, retried a few times if the network is slow
+async function loadInventory() {
+  if (!provider || !gameWallet) return;
+  const reader = new ethers.Contract(CONTRACT_ADDRESS, ABI, provider);
+  const owners = playerAddress ? [gameWallet.address, playerAddress] : [gameWallet.address];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const totals = [0n, 0n, 0n];
+      for (const owner of owners) {
+        const bals = await reader.balanceOfBatch([owner, owner, owner], [0, 1, 2]);
+        for (let id = 0; id < 3; id++) totals[id] += bals[id];
+      }
+      for (let id = 0; id < 3; id++) document.getElementById("inv" + id).textContent = totals[id].toString();
+      return;
+    } catch (e) {
+      console.warn("Reading balances failed, attempt " + attempt, e);
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+}
+
+function updateDestination() {
+  document.getElementById("mainInfo").textContent =
+    playerAddress ? "NFTs go to your wallet: " + short(playerAddress) : "NFTs go to: game wallet";
+  if (playerAddress) document.getElementById("connectBtn").textContent = "Change";
+}
+
+// MetaMask is optional: it tells the game where to send your NFTs, and tops up the game wallet
+async function connectMetaMask() {
+  if (!window.ethereum) { alert("MetaMask not found."); return null; }
+  try {
+    await window.ethereum.request({ method: "eth_requestAccounts" });
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: SEPOLIA_CHAIN_ID }] });
+    mmSigner = await new ethers.BrowserProvider(window.ethereum).getSigner();
+    playerAddress = await mmSigner.getAddress();
+    try { localStorage.setItem("nth-player", playerAddress); } catch (e) {}
+    updateDestination();
+    await loadInventory();
+    return mmSigner;
+  } catch (err) {
+    console.error(err);
+    setStatus("MetaMask connection failed");
+    return null;
+  }
+}
+
+// One-time: send 0.01 test ETH from MetaMask to the game wallet (this is the only MetaMask Confirm)
+async function topUp() {
+  if (!gameWallet) return;
+  const signer = mmSigner || await connectMetaMask();
+  if (!signer) return;
+  try {
+    setStatus("Confirm the one-time top-up in MetaMask...");
+    document.getElementById("mmHint").style.display = "block";
+    let tx;
+    try { tx = await signer.sendTransaction({ to: gameWallet.address, value: ethers.parseEther("0.01") }); }
+    finally { document.getElementById("mmHint").style.display = "none"; }
+    setStatus("Topping up the game wallet... please wait");
+    await tx.wait();
+    setStatus("Game wallet ready! Saving now needs no confirmation.");
+    await updateGameWalletBalance();
+  } catch (err) {
+    console.error(err);
+    setStatus("Top-up cancelled or failed");
+  }
+}
+
+// Items collected in the game but not yet saved on the blockchain
+let pending = [0, 0, 0];
+try { const saved = JSON.parse(localStorage.getItem("nth-pending")); if (Array.isArray(saved)) pending = saved; } catch (e) {}
+
+function updatePendingUI() {
+  try { localStorage.setItem("nth-pending", JSON.stringify(pending)); } catch (e) {}
+  for (let id = 0; id < 3; id++) {
+    document.getElementById("pend" + id).textContent = pending[id] ? "(+" + pending[id] + " unsaved)" : "";
+  }
+  const total = pending[0] + pending[1] + pending[2];
+  const btn = document.getElementById("saveBtn");
+  btn.textContent = busy ? "Saving..." : "Save to Blockchain (" + total + ")";
+  btn.disabled = busy || total === 0;
+}
+
+function addPending(id) {
+  pending[id]++;
+  updatePendingUI();
+}
+
+// Save button: the game wallet signs by itself - no MetaMask pop-up
+async function saveToBlockchain() {
+  if (!gameWallet) { setStatus("Still connecting to Sepolia..."); return; }
+  const toSave = pending.slice();
+  const total = toSave[0] + toSave[1] + toSave[2];
+  if (total === 0 || busy) return;
+  if (total > 50) { setStatus("Max 50 items per save"); return; }
+
+  const bal = await updateGameWalletBalance();
+  if (bal < MIN_GAS) { setStatus("Game wallet has no gas - click 'Top up 0.01 ETH (once)'"); return; }
+
+  busy = true; updatePendingUI();
+  let minted = false;
+  try {
+    setStatus("Saving " + total + " items on the blockchain... you can keep playing");
+    const tx = await gwContract.saveItems(toSave[0], toSave[1], toSave[2]);
+    await tx.wait();
+    minted = true;
+    for (let id = 0; id < 3; id++) pending[id] -= toSave[id]; // items collected meanwhile stay unsaved
+    updatePendingUI();
+
+    if (playerAddress) {
+      setStatus("Sending " + total + " items to your wallet " + short(playerAddress) + "...");
+      const ids = [0, 1, 2].filter(i => toSave[i] > 0);
+      const tx2 = await gwContract.safeBatchTransferFrom(gameWallet.address, playerAddress, ids, ids.map(i => toSave[i]), "0x");
+      await tx2.wait();
+      setStatus(total + " items saved as NFTs in your wallet!");
+    } else {
+      setStatus(total + " items saved as NFTs in the game wallet!");
+    }
+  } catch (err) {
+    console.error(err);
+    setStatus(minted ? "Saved, but kept in the game wallet (transfer failed)"
+                     : "Save failed - your items are still unsaved");
+  } finally {
+    busy = false;
+    updatePendingUI();
+    refreshAll().catch(console.error);
+  }
+}
+
+document.getElementById("saveBtn").onclick = saveToBlockchain;
+document.getElementById("topUpBtn").onclick = topUp;
+document.getElementById("connectBtn").onclick = connectMetaMask;
+document.getElementById("copyBtn").onclick = () => {
+  if (gameWallet) navigator.clipboard.writeText(gameWallet.address).then(() => setStatus("Game wallet address copied"));
+};
+updatePendingUI();
+initChain().catch(err => { console.error(err); setStatus("Start-up error - see console"); });
+
+// =====================================================
+//  ART: everything is drawn with code (no image files)
+// =====================================================
+const SKINS = {
+  White: "#f8fafc", Black: "#1f2937", Brown: "#8d5524", Tan: "#e0ac69",
+  Blue: "#3b82f6", Green: "#22c55e", Red: "#ef4444", Purple: "#a855f7", Yellow: "#facc15"
+};
+const HAIR_COLORS = {
+  Black: "#111827", Brown: "#6b3e1d", Blonde: "#fcd34d", Red: "#b91c1c",
+  White: "#e5e7eb", Blue: "#2563eb", Pink: "#ec4899"
+};
+const COSTUMES = {
+  Knight:   { top: "#9ca3af", sleeve: "#6b7280", bottom: "#4b5563", shoes: "#374151" },
+  Wizard:   { top: "#6d28d9", sleeve: "#6d28d9", bottom: "#6d28d9", shoes: "#1f2937" },
+  Ninja:    { top: "#111827", sleeve: "#111827", bottom: "#111827", shoes: "#0b0f19" },
+  Explorer: { top: "#c8a165", sleeve: "#c8a165", bottom: "#5b4636", shoes: "#3f2a1d" },
+  Casual:   { top: "#2563eb", sleeve: "#2563eb", bottom: "#1e3a8a", shoes: "#f8fafc" },
+  Royal:    { top: "#b91c1c", sleeve: "#b91c1c", bottom: "#1f2937", shoes: "#111827" }
+};
+
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+}
+function rr(ctx, x, y, w, h, r) {
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function shape(ctx, color, build, outline = true) {
+  ctx.beginPath(); build(); ctx.fillStyle = color; ctx.fill();
+  if (outline) { ctx.lineWidth = 0.8; ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.stroke(); }
+}
+function makeCanvas(w, h, s, draw) {
+  const c = document.createElement("canvas");
+  c.width = w * s; c.height = h * s;
+  const ctx = c.getContext("2d");
+  ctx.scale(s, s);
+  draw(ctx);
+  return c;
+}
+
+// ---------- Character (48 x 64), no face ----------
+function drawCharacter(ctx, c) {
+  const skin = SKINS[c.skin], hairC = HAIR_COLORS[c.hairColor], cos = COSTUMES[c.costume];
+
+  shape(ctx, "rgba(0,0,0,0.25)", () => ctx.ellipse(24, 62, 13, 2.5, 0, 0, Math.PI * 2), false);
+  if (c.hair === "Long") shape(ctx, hairC, () => rr(ctx, 12.5, 12, 23, 22, 6));
+
+  // legs (wizard wears a long robe instead)
+  if (c.costume === "Wizard") {
+    shape(ctx, cos.top, () => { ctx.moveTo(15, 28); ctx.lineTo(33, 28); ctx.lineTo(37, 59); ctx.lineTo(11, 59); ctx.closePath(); });
+  } else {
+    shape(ctx, cos.bottom, () => rr(ctx, 16, 45, 7, 14, 2));
+    shape(ctx, cos.bottom, () => rr(ctx, 25, 45, 7, 14, 2));
+  }
+  shape(ctx, cos.shoes, () => rr(ctx, 14.5, 57.5, 9, 4.5, 2));
+  shape(ctx, cos.shoes, () => rr(ctx, 24.5, 57.5, 9, 4.5, 2));
+
+  // arms, hands, body
+  shape(ctx, cos.sleeve, () => rr(ctx, 9, 29, 6, 14, 3));
+  shape(ctx, cos.sleeve, () => rr(ctx, 33, 29, 6, 14, 3));
+  shape(ctx, skin, () => ctx.arc(12, 44.5, 3, 0, Math.PI * 2));
+  shape(ctx, skin, () => ctx.arc(36, 44.5, 3, 0, Math.PI * 2));
+  shape(ctx, cos.top, () => rr(ctx, 14, 27, 20, 20, 4));
+  drawCostumeDetails(ctx, c.costume);
+
+  // neck + head (plain colored face)
+  shape(ctx, skin, () => rr(ctx, 21, 24, 6, 5, 1), false);
+  shape(ctx, skin, () => ctx.arc(24, 17, 10, 0, Math.PI * 2));
+
+  drawHair(ctx, c.hair, hairC);
+  drawGlasses(ctx, c.glasses, skin);
+}
+
+function drawCostumeDetails(ctx, costume) {
+  if (costume === "Knight") {
+    shape(ctx, "#d1d5db", () => ctx.arc(14, 30, 4.5, 0, Math.PI * 2));
+    shape(ctx, "#d1d5db", () => ctx.arc(34, 30, 4.5, 0, Math.PI * 2));
+    shape(ctx, "#4b5563", () => rr(ctx, 14, 41, 20, 3, 1));
+    shape(ctx, "#e5e7eb", () => { ctx.rect(22.8, 31, 2.4, 8); ctx.rect(20, 33.5, 8, 2.4); }, false);
+  } else if (costume === "Wizard") {
+    shape(ctx, "#facc15", () => rr(ctx, 14, 40, 20, 2.5, 1), false);
+    [[19, 35], [29, 46], [21, 52], [31, 55], [27, 31]].forEach(([x, y]) =>
+      shape(ctx, "#fde68a", () => ctx.arc(x, y, 1.1, 0, Math.PI * 2), false));
+  } else if (costume === "Ninja") {
+    shape(ctx, "#dc2626", () => rr(ctx, 14, 40, 20, 3, 1), false);
+    shape(ctx, "#dc2626", () => { ctx.moveTo(30, 41); ctx.lineTo(36, 46); ctx.lineTo(33, 47); ctx.closePath(); }, false);
+  } else if (costume === "Explorer") {
+    shape(ctx, "#3f2a1d", () => rr(ctx, 14, 41, 20, 3, 1), false);
+    shape(ctx, "#a8834f", () => rr(ctx, 16, 31, 6, 5, 1));
+    shape(ctx, "#a8834f", () => rr(ctx, 26, 31, 6, 5, 1));
+  } else if (costume === "Casual") {
+    shape(ctx, "#f8fafc", () => ctx.arc(24, 35, 3, 0, Math.PI * 2), false);
+  } else if (costume === "Royal") {
+    shape(ctx, "#facc15", () => rr(ctx, 22.5, 27, 3, 20, 1), false);
+    shape(ctx, "#facc15", () => rr(ctx, 14, 41, 20, 2.5, 1), false);
+    shape(ctx, "#facc15", () => rr(ctx, 9, 40, 6, 2, 1), false);
+    shape(ctx, "#facc15", () => rr(ctx, 33, 40, 6, 2, 1), false);
+  }
+}
+
+function drawHair(ctx, style, color) {
+  const cap = () => { ctx.arc(24, 17, 11, Math.PI, Math.PI * 2); ctx.closePath(); };
+  if (style === "None") return;
+  if (style === "Spiky") {
+    shape(ctx, color, () => { ctx.moveTo(14, 10); ctx.lineTo(16, 1.5); ctx.lineTo(20, 7); ctx.lineTo(24, 0.5);
+      ctx.lineTo(28, 7); ctx.lineTo(32, 1.5); ctx.lineTo(34, 10); ctx.closePath(); });
+  }
+  if (style === "Bun") shape(ctx, color, () => ctx.arc(24, 4.5, 4.5, 0, Math.PI * 2));
+  if (style === "Mohawk") { shape(ctx, color, () => rr(ctx, 21, 1, 6, 14, 3)); return; }
+  shape(ctx, color, cap);
+}
+
+function drawGlasses(ctx, type, skin) {
+  if (type === "None") return;
+  const frame = luminance(skin) < 0.5 ? "#f3f4f6" : "#111827";
+  ctx.lineWidth = 1.1; ctx.strokeStyle = frame;
+  if (type === "Sunglasses") {
+    shape(ctx, "#0f172a", () => rr(ctx, 16, 17, 7.5, 5, 1.5), false);
+    shape(ctx, "#0f172a", () => rr(ctx, 24.5, 17, 7.5, 5, 1.5), false);
+    ctx.beginPath(); rr(ctx, 16, 17, 7.5, 5, 1.5); rr(ctx, 24.5, 17, 7.5, 5, 1.5); ctx.stroke();
+  } else if (type === "Round") {
+    ctx.beginPath(); ctx.arc(20, 19.5, 3.2, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(28, 19.5, 3.2, 0, Math.PI * 2); ctx.stroke();
+  } else if (type === "Square") {
+    ctx.strokeRect(16.5, 17, 7, 5); ctx.strokeRect(24.5, 17, 7, 5);
+  }
+  ctx.beginPath(); ctx.moveTo(23.2, 19.5); ctx.lineTo(24.8, 19.5);
+  ctx.moveTo(16.5, 19); ctx.lineTo(14.2, 18); ctx.moveTo(31.5, 19); ctx.lineTo(33.8, 18); ctx.stroke();
+}
+
+// ---------- Items (40 x 40) ----------
+function drawItem(ctx, id) {
+  if (id === 0) { // Sword
+    ctx.save(); ctx.translate(20, 20); ctx.rotate(-Math.PI / 4);
+    shape(ctx, "#e5e7eb", () => { ctx.moveTo(-3, 6); ctx.lineTo(-3, -12); ctx.lineTo(0, -17); ctx.lineTo(3, -12); ctx.lineTo(3, 6); ctx.closePath(); });
+    ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 5); ctx.strokeStyle = "#9ca3af"; ctx.lineWidth = 1; ctx.stroke();
+    shape(ctx, "#f59e0b", () => rr(ctx, -9, 6, 18, 4, 1.5));
+    shape(ctx, "#7c2d12", () => rr(ctx, -2, 10, 4, 7, 1));
+    shape(ctx, "#f59e0b", () => ctx.arc(0, 19, 2.5, 0, Math.PI * 2));
+    ctx.restore();
+  } else if (id === 1) { // Shield
+    const p = () => { ctx.moveTo(8, 5); ctx.lineTo(32, 5); ctx.lineTo(32, 18);
+      ctx.quadraticCurveTo(32, 30, 20, 36); ctx.quadraticCurveTo(8, 30, 8, 18); ctx.closePath(); };
+    shape(ctx, "#2563eb", p);
+    ctx.beginPath(); p(); ctx.lineWidth = 2.5; ctx.strokeStyle = "#fbbf24"; ctx.stroke();
+    shape(ctx, "#f8fafc", () => { ctx.rect(18.5, 9, 3, 20); ctx.rect(12.5, 15, 15, 3); }, false);
+  } else { // Gem
+    shape(ctx, "#9333ea", () => { ctx.moveTo(8, 15); ctx.lineTo(32, 15); ctx.lineTo(20, 36); ctx.closePath(); });
+    shape(ctx, "#c084fc", () => { ctx.moveTo(8, 15); ctx.lineTo(14, 7); ctx.lineTo(26, 7); ctx.lineTo(32, 15); ctx.closePath(); });
+    ctx.beginPath(); ctx.moveTo(14, 7); ctx.lineTo(17, 15); ctx.lineTo(20, 36); ctx.moveTo(26, 7); ctx.lineTo(23, 15); ctx.lineTo(20, 36);
+    ctx.moveTo(17, 15); ctx.lineTo(20, 7); ctx.lineTo(23, 15);
+    ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 0.8; ctx.stroke();
+    shape(ctx, "#ffffff", () => { ctx.moveTo(31, 2); ctx.lineTo(32, 5); ctx.lineTo(35, 6); ctx.lineTo(32, 7);
+      ctx.lineTo(31, 10); ctx.lineTo(30, 7); ctx.lineTo(27, 6); ctx.lineTo(30, 5); ctx.closePath(); }, false);
+  }
+}
+
+// ---------- World pieces ----------
+function drawGrass(ctx) {
+  ctx.fillStyle = "#3f8f4a"; ctx.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 40; i++) {
+    const x = Math.random() * 64, y = Math.random() * 64;
+    ctx.strokeStyle = Math.random() < 0.5 ? "#357a3f" : "#4ea35a";
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (Math.random() * 2 - 1), y - 3); ctx.stroke();
+  }
+}
+function drawTree(ctx) {
+  shape(ctx, "rgba(0,0,0,0.25)", () => ctx.ellipse(32, 76, 18, 4, 0, 0, Math.PI * 2), false);
+  shape(ctx, "#7c4a1e", () => rr(ctx, 27, 50, 10, 26, 3));
+  shape(ctx, "#166534", () => ctx.arc(20, 42, 14, 0, Math.PI * 2));
+  shape(ctx, "#166534", () => ctx.arc(44, 42, 14, 0, Math.PI * 2));
+  shape(ctx, "#15803d", () => ctx.arc(32, 28, 20, 0, Math.PI * 2));
+  shape(ctx, "#15803d", () => ctx.arc(32, 46, 15, 0, Math.PI * 2), false);
+  shape(ctx, "#22c55e", () => ctx.arc(26, 22, 6, 0, Math.PI * 2), false);
+}
+function drawRock(ctx) {
+  shape(ctx, "rgba(0,0,0,0.25)", () => ctx.ellipse(20, 26, 17, 3, 0, 0, Math.PI * 2), false);
+  shape(ctx, "#9ca3af", () => ctx.ellipse(20, 17, 17, 11, 0, 0, Math.PI * 2));
+  shape(ctx, "#d1d5db", () => ctx.ellipse(14, 13, 6, 3, -0.3, 0, Math.PI * 2), false);
+}
+function drawFlower(color) {
+  return ctx => {
+    for (let a = 0; a < 5; a++) {
+      const x = 6 + Math.cos(a * 1.256) * 3, y = 6 + Math.sin(a * 1.256) * 3;
+      shape(ctx, color, () => ctx.arc(x, y, 2, 0, Math.PI * 2), false);
+    }
+    shape(ctx, "#fde047", () => ctx.arc(6, 6, 1.5, 0, Math.PI * 2), false);
+  };
+}
+function drawGlow(ctx) {
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,250,200,0.75)"); g.addColorStop(1, "rgba(255,250,200,0)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+}
+
+// Inventory icons in the top bar
+for (let id = 0; id < 3; id++) {
+  document.getElementById("icon" + id).src = makeCanvas(40, 40, 2, ctx => drawItem(ctx, id)).toDataURL();
+}
+
+// =====================================================
+//  CHARACTER CREATOR
+// =====================================================
+const OPTIONS = {
+  skin: Object.keys(SKINS),
+  hair: ["None", "Short", "Long", "Spiky", "Bun", "Mohawk"],
+  hairColor: Object.keys(HAIR_COLORS),
+  glasses: ["None", "Round", "Square", "Sunglasses"],
+  costume: Object.keys(COSTUMES)
+};
+const LABELS = { skin: "Face color", hair: "Hair style", hairColor: "Hair color", glasses: "Glasses", costume: "Costume" };
+
+function loadCharacter() {
+  try { return JSON.parse(localStorage.getItem("nth-character")); } catch (e) { return null; }
+}
+function saveCharacter() {
+  try { localStorage.setItem("nth-character", JSON.stringify(character)); } catch (e) {}
+}
+let character = loadCharacter() || { skin: "White", hair: "Short", hairColor: "Black", glasses: "None", costume: "Knight" };
+if (!character.letter) character.letter = "A";
+
+const letterInput = document.getElementById("letterInput");
+letterInput.value = character.letter;
+letterInput.oninput = () => {
+  const v = letterInput.value.trim().toUpperCase();
+  letterInput.value = v;
+  if (v) { character.letter = v; drawPreview(); }
+};
+
+function buildCreator() {
+  const box = document.getElementById("options");
+  box.innerHTML = "";
+  for (const key in OPTIONS) {
+    const row = document.createElement("div"); row.className = "opt-row";
+    const label = document.createElement("div"); label.className = "opt-label"; label.textContent = LABELS[key];
+    const btns = document.createElement("div"); btns.className = "opt-btns";
+    OPTIONS[key].forEach(value => {
+      const b = document.createElement("button");
+      b.className = "opt" + (character[key] === value ? " sel" : "");
+      if (key === "skin" || key === "hairColor") {
+        b.classList.add("swatch");
+        b.style.background = (key === "skin" ? SKINS : HAIR_COLORS)[value];
+        b.title = value;
+      } else {
+        b.textContent = value;
+      }
+      b.onclick = () => { character[key] = value; buildCreator(); drawPreview(); };
+      btns.appendChild(b);
+    });
+    row.appendChild(label); row.appendChild(btns); box.appendChild(row);
+  }
+}
+
+function drawPreview() {
+  const cv = document.getElementById("preview");
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // name letter above the head
+  ctx.font = "bold 34px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.lineWidth = 6; ctx.strokeStyle = "#000"; ctx.fillStyle = "#fff";
+  ctx.strokeText(character.letter, 96, 24); ctx.fillText(character.letter, 96, 24);
+  ctx.translate(0, 44);
+  ctx.scale(4, 4);
+  drawCharacter(ctx, character);
+}
+
+let game = null;
+document.getElementById("startBtn").onclick = () => {
+  saveCharacter();
+  document.getElementById("creator").style.display = "none";
+  document.getElementById("game").style.display = "block";
+  document.getElementById("editBtn").style.display = "inline-block";
+  startGame();
+};
+document.getElementById("editBtn").onclick = () => {
+  if (game) { game.destroy(true); game = null; }
+  document.getElementById("game").style.display = "none";
+  document.getElementById("editBtn").style.display = "none";
+  document.getElementById("creator").style.display = "flex";
+};
+
+buildCreator();
+drawPreview();
+
+// =====================================================
+//  GAME
+// =====================================================
+const WORLD_W = 3200, WORLD_H = 2400;
+const VIEW_W = 960, VIEW_H = 600;
+const ITEM_COUNT = 15;
+
+let scn, player, cursors, keys, items, obstacles, marker, mini, occupied, nameTag;
+
+function addTex(scene, key, w, h, s, draw) {
+  scene.textures.addCanvas(key, makeCanvas(w, h, s, draw));
+}
+
+function create() {
+  scn = this;
+  occupied = [{ x: WORLD_W / 2, y: WORLD_H / 2, r: 160 }]; // keep the start area clear
+
+  // textures
+  addTex(this, "player", 48, 64, 2, ctx => drawCharacter(ctx, character));
+  for (let id = 0; id < 3; id++) addTex(this, "item" + id, 40, 40, 2, ctx => drawItem(ctx, id));
+  addTex(this, "grass", 64, 64, 1, drawGrass);
+  addTex(this, "tree", 64, 80, 2, drawTree);
+  addTex(this, "rock", 40, 30, 2, drawRock);
+  addTex(this, "glow", 64, 64, 1, drawGlow);
+  ["#f472b6", "#ffffff", "#60a5fa", "#fb923c"].forEach((c, i) => addTex(this, "flower" + i, 12, 12, 2, drawFlower(c)));
+
+  this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
+  this.add.tileSprite(0, 0, WORLD_W, WORLD_H, "grass").setOrigin(0).setDepth(-10);
+  obstacles = this.physics.add.staticGroup();
+
+  // ponds
+  for (let i = 0; i < 6; i++) {
+    const ry = Phaser.Math.Between(80, 130), rx = ry * 1.4;
+    const p = freeSpot(rx + 60);
+    const g = this.add.graphics().setDepth(-5);
+    g.fillStyle(0xd9c58f); g.fillEllipse(p.x, p.y, rx * 2 + 20, ry * 2 + 20);
+    g.fillStyle(0x2563eb); g.fillEllipse(p.x, p.y, rx * 2, ry * 2);
+    g.fillStyle(0x3b82f6); g.fillEllipse(p.x - rx * 0.1, p.y - ry * 0.15, rx * 1.5, ry * 1.3);
+    g.fillStyle(0x93c5fd, 0.6); g.fillEllipse(p.x - rx * 0.35, p.y - ry * 0.4, rx * 0.4, ry * 0.15);
+    [-0.35, 0.35].forEach(f => {
+      const r = ry * 0.95;
+      const z = this.add.zone(p.x + rx * f, p.y, r * 2, r * 2);
+      obstacles.add(z);
+      z.body.setCircle(r);
+    });
+    occupied.push({ x: p.x, y: p.y, r: rx + 20 });
+  }
+
+  // trees
+  for (let i = 0; i < 110; i++) {
+    const p = freeSpot(40);
+    this.add.image(p.x, p.y, "tree").setOrigin(0.5, 1).setScale(0.75).setDepth(p.y);
+    obstacles.add(this.add.zone(p.x, p.y - 10, 22, 14));
+    occupied.push({ x: p.x, y: p.y - 20, r: 36 });
+  }
+
+  // rocks
+  for (let i = 0; i < 45; i++) {
+    const p = freeSpot(30);
+    this.add.image(p.x, p.y, "rock").setOrigin(0.5, 0.85).setScale(0.75).setDepth(p.y);
+    obstacles.add(this.add.zone(p.x, p.y - 6, 44, 20));
+    occupied.push({ x: p.x, y: p.y, r: 26 });
+  }
+
+  // flowers (decoration only)
+  for (let i = 0; i < 260; i++) {
+    this.add.image(Phaser.Math.Between(0, WORLD_W), Phaser.Math.Between(0, WORLD_H),
+                   "flower" + Phaser.Math.Between(0, 3)).setScale(0.6).setDepth(-4);
+  }
+
+  // player
+  player = this.physics.add.sprite(WORLD_W / 2, WORLD_H / 2, "player").setScale(0.6).setCollideWorldBounds(true);
+  player.body.setSize(48, 24).setOffset(24, 100);
+  this.physics.add.collider(player, obstacles);
+  nameTag = this.add.text(player.x, player.y - 52, character.letter,
+    { fontSize: "22px", fontStyle: "bold", color: "#ffffff", stroke: "#000000", strokeThickness: 5 })
+    .setOrigin(0.5);
+
+  // items
+  items = this.physics.add.group();
+  for (let i = 0; i < ITEM_COUNT; i++) spawnItem();
+  this.physics.add.overlap(player, items, collect, null, this);
+
+  // camera follows the player
+  this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H).startFollow(player, true, 0.1, 0.1);
+
+  // mini-map (top right)
+  const mw = 200, mh = 150;
+  mini = this.cameras.add(VIEW_W - mw - 10, 10, mw, mh).setZoom(mw / WORLD_W).setBackgroundColor(0x14532d);
+  mini.centerOn(WORLD_W / 2, WORLD_H / 2);
+  const frame = this.add.rectangle(VIEW_W - mw / 2 - 10, 10 + mh / 2, mw + 4, mh + 4)
+    .setStrokeStyle(2, 0xffffff).setScrollFactor(0).setDepth(100000);
+  marker = this.add.circle(player.x, player.y, 45, 0xef4444).setDepth(100000);
+  this.cameras.main.ignore(marker);
+  mini.ignore(frame);
+
+  const help = this.add.text(10, 10, "Arrow keys / WASD to move. Collect items, then click 'Save to Blockchain'.",
+    { fontSize: "14px", color: "#ffffff", backgroundColor: "rgba(0,0,0,0.45)", padding: { x: 6, y: 4 } })
+    .setScrollFactor(0).setDepth(100000);
+  mini.ignore(help);
+  mini.ignore(nameTag);
+
+  cursors = this.input.keyboard.createCursorKeys();
+  keys = this.input.keyboard.addKeys("W,A,S,D");
+}
+
+// find a random empty place in the world
+function freeSpot(minDist) {
+  for (let tries = 0; tries < 200; tries++) {
+    const x = Phaser.Math.Between(80, WORLD_W - 80), y = Phaser.Math.Between(120, WORLD_H - 80);
+    if (occupied.every(o => Phaser.Math.Distance.Between(x, y, o.x, o.y) > o.r + minDist)) return { x, y };
+  }
+  return { x: Phaser.Math.Between(80, WORLD_W - 80), y: Phaser.Math.Between(120, WORLD_H - 80) };
+}
+
+function spawnItem() {
+  const id = Phaser.Math.Between(0, 2);
+  const p = freeSpot(30);
+  const glow = scn.add.image(p.x, p.y, "glow").setDepth(p.y - 1);
+  const item = items.create(p.x, p.y, "item" + id).setScale(0.7).setDepth(p.y);
+  item.itemId = id;
+  item.glow = glow;
+  scn.tweens.add({ targets: item, y: p.y - 6, duration: 700, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });
+  scn.tweens.add({ targets: glow, alpha: 0.4, duration: 900, yoyo: true, repeat: -1 });
+}
+
+function floatText(x, y, text) {
+  const t = scn.add.text(x, y, text, { fontSize: "18px", color: "#fde047", stroke: "#000", strokeThickness: 4 })
+    .setOrigin(0.5).setDepth(100000);
+  mini.ignore(t);
+  scn.tweens.add({ targets: t, y: y - 50, alpha: 0, duration: 1600, onComplete: () => t.destroy() });
+}
+
+function collect(p, item) {
+  const id = item.itemId;
+  item.glow.destroy();
+  item.destroy();
+  addPending(id);
+  floatText(player.x, player.y - 60, "+1 " + ITEM_NAMES[id]);
+  spawnItem();
+}
+
+function update(time) {
+  const speed = 220;
+  player.setVelocity(0);
+  marker.setPosition(player.x, player.y);
+  player.setDepth(player.y + 20);
+  nameTag.setPosition(player.x, player.y - 52).setDepth(player.y + 21);
+
+  let vx = 0, vy = 0;
+  if (cursors.left.isDown || keys.A.isDown) vx = -1;
+  else if (cursors.right.isDown || keys.D.isDown) vx = 1;
+  if (cursors.up.isDown || keys.W.isDown) vy = -1;
+  else if (cursors.down.isDown || keys.S.isDown) vy = 1;
+
+  const v = new Phaser.Math.Vector2(vx, vy).normalize().scale(speed);
+  player.setVelocity(v.x, v.y);
+  player.angle = (vx || vy) ? Math.sin(time / 80) * 6 : 0; // little walking wobble
+}
+
+function startGame() {
+  if (game) game.destroy(true);
+  game = new Phaser.Game({
+    type: Phaser.AUTO,
+    width: VIEW_W,
+    height: VIEW_H,
+    parent: "game",
+    backgroundColor: "#14532d",
+    physics: { default: "arcade" },
+    scene: { create, update }
+  });
+}
+</script>
+</body>
+</html>
