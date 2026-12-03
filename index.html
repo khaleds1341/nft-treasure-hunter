@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NFT Treasure Hunter</title>
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
@@ -47,7 +48,16 @@
     #letterRow { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #94a3b8; }
     #letterInput { width: 44px; height: 40px; font-size: 24px; font-weight: bold; text-align: center;
                    border-radius: 8px; border: 2px solid #f6851b; background: #0f172a; color: #fff; }
-    #game { display: none; }
+    #game { display: none; width: 100%; max-width: 960px; aspect-ratio: 960 / 600; }
+    #game canvas { touch-action: none; }
+    #bar, #walletBar, #inventory { flex-wrap: wrap; justify-content: center; }
+    @media (max-width: 700px) {
+      h1 { font-size: 22px; }
+      #creator { flex-direction: column; align-items: center; padding: 14px; gap: 14px; }
+      #inventory { gap: 12px; font-size: 15px; }
+      #walletBar { font-size: 12px; gap: 6px; }
+      .btn-main { padding: 8px 12px; font-size: 14px; }
+    }
     #mmHint { display: none; position: fixed; top: 10px; right: 20px; z-index: 1000; background: #f6851b;
               color: #fff; padding: 14px 18px; border-radius: 12px; font-size: 17px; font-weight: bold;
               box-shadow: 0 4px 20px rgba(0,0,0,0.5); animation: pulse 1s infinite alternate; }
@@ -742,7 +752,7 @@ function create() {
   this.cameras.main.ignore(marker);
   mini.ignore(frame);
 
-  const help = this.add.text(10, 10, "Arrow keys / WASD to move. Collect items, then click 'Save to Blockchain'.",
+  const help = this.add.text(10, 10, "Move: arrow keys / WASD, or touch and hold. Collect items, then click 'Save to Blockchain'.",
     { fontSize: "14px", color: "#ffffff", backgroundColor: "rgba(0,0,0,0.45)", padding: { x: 6, y: 4 } })
     .setScrollFactor(0).setDepth(100000);
   mini.ignore(help);
@@ -801,6 +811,14 @@ function update(time) {
   if (cursors.up.isDown || keys.W.isDown) vy = -1;
   else if (cursors.down.isDown || keys.S.isDown) vy = 1;
 
+  // Touch / mouse: hold a finger on the screen and the character walks towards it
+  const ptr = scn.input.activePointer;
+  if (!vx && !vy && ptr.isDown) {
+    const wp = ptr.positionToCamera(scn.cameras.main); // recalculated every frame as the camera moves
+    const dx = wp.x - player.x, dy = wp.y - (player.y + 10);
+    if (Math.hypot(dx, dy) > 12) { vx = dx; vy = dy; }
+  }
+
   const v = new Phaser.Math.Vector2(vx, vy).normalize().scale(speed);
   player.setVelocity(v.x, v.y);
   player.angle = (vx || vy) ? Math.sin(time / 80) * 6 : 0; // little walking wobble
@@ -814,6 +832,8 @@ function startGame() {
     height: VIEW_H,
     parent: "game",
     backgroundColor: "#14532d",
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_HORIZONTALLY },
+    input: { activePointers: 2 },
     physics: { default: "arcade" },
     scene: { create, update }
   });
