@@ -22,6 +22,11 @@
                  background: #0f172a; color: #e2e8f0; cursor: pointer; }
     .btn-small:hover { border-color: #f6851b; }
     .sep { color: #475569; }
+    #faucetBox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 2000;
+                 align-items: center; justify-content: center; }
+    #faucetCard { background: #1e293b; padding: 22px 28px; border-radius: 14px; max-width: 560px; line-height: 1.5; }
+    #faucetCard h2 { margin-top: 0; }
+    #faucetCard code { background: #0f172a; padding: 4px 8px; border-radius: 6px; font-size: 13px; }
     #status { font-size: 14px; color: #cbd5e1; }
     #inventory { display: flex; gap: 22px; margin: 6px 0 10px; font-size: 18px; align-items: center; }
     #inventory img { width: 32px; height: 32px; vertical-align: middle; margin-right: 4px; }
@@ -60,10 +65,29 @@
   <div id="walletBar">
     <span>Game wallet: <b id="gwAddr">...</b> <span id="gwBal"></span></span>
     <button id="copyBtn" class="btn-small">Copy address</button>
-    <button id="topUpBtn" class="btn-small">Top up 0.01 ETH (once)</button>
+    <button id="faucetBtn" class="btn-small">Get free test ETH</button>
+    <button id="topUpBtn" class="btn-small">Top up from MetaMask</button>
     <span class="sep">|</span>
     <span id="mainInfo">NFTs go to: game wallet</span>
     <button id="connectBtn" class="btn-small">Connect MetaMask</button>
+  </div>
+  <div id="faucetBox">
+    <div id="faucetCard">
+      <h2>Get free test ETH (one time, about 1 minute)</h2>
+      <p>Saving items on the blockchain needs a tiny fee, paid in <b>free</b> test ETH. Your game wallet:</p>
+      <p><code id="faucetAddr">...</code> <small>(already copied for you)</small></p>
+      <ol>
+        <li>Click <b>Open the faucet</b>. Google's free faucet opens in a new tab.</li>
+        <li>Sign in with any Google account.</li>
+        <li>Network: <b>Ethereum Sepolia</b>. Paste the address (Ctrl + V).</li>
+        <li>Click <b>Get 0.05 Sepolia ETH</b>.</li>
+        <li>Come back here and click <b>Done</b>.</li>
+      </ol>
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button id="faucetGo" class="btn-main">Open the faucet</button>
+        <button id="faucetClose" class="btn-main" style="background:#16a34a">Done</button>
+      </div>
+    </div>
   </div>
   <div id="inventory">
     <span><img id="icon0" alt="">Sword: <b id="inv0">-</b> <span class="unsaved" id="pend0"></span></span>
@@ -152,9 +176,14 @@ async function initChain() {
   try { playerAddress = localStorage.getItem("nth-player") || null; } catch (e) {}
 
   document.getElementById("gwAddr").textContent = short(gameWallet.address);
+  document.getElementById("faucetAddr").textContent = gameWallet.address;
   updateDestination();
   setStatus("Ready - collect items, then click Save");
   await refreshAll();
+  try {
+    if ((await provider.getBalance(gameWallet.address)) < MIN_GAS)
+      setStatus("Ready to play! Before your first save, click 'Get free test ETH'");
+  } catch (e) {}
 }
 
 async function refreshAll() {
@@ -266,7 +295,7 @@ async function saveToBlockchain() {
   if (total > 50) { setStatus("Max 50 items per save"); return; }
 
   const bal = await updateGameWalletBalance();
-  if (bal < MIN_GAS) { setStatus("Game wallet has no gas - click 'Top up 0.01 ETH (once)'"); return; }
+  if (bal < MIN_GAS) { showFaucetHelp(); return; }
 
   busy = true; updatePendingUI();
   let minted = false;
@@ -297,6 +326,26 @@ async function saveToBlockchain() {
     refreshAll().catch(console.error);
   }
 }
+
+// Self-service: any player can fill their own game wallet from the free Google faucet
+const FAUCET_URL = "https://cloud.google.com/application/web3/faucet/ethereum/sepolia";
+function showFaucetHelp() {
+  document.getElementById("faucetBox").style.display = "flex";
+  setStatus("Your game wallet needs free test ETH first (one time)");
+}
+async function openFaucet() {
+  if (!gameWallet) return;
+  try { await navigator.clipboard.writeText(gameWallet.address); } catch (e) {}
+  document.getElementById("faucetAddr").textContent = gameWallet.address;
+  document.getElementById("faucetBox").style.display = "flex";
+  window.open(FAUCET_URL, "_blank");
+}
+document.getElementById("faucetBtn").onclick = openFaucet;
+document.getElementById("faucetGo").onclick = openFaucet;
+document.getElementById("faucetClose").onclick = () => {
+  document.getElementById("faucetBox").style.display = "none";
+  refreshAll().catch(console.error);
+};
 
 document.getElementById("saveBtn").onclick = saveToBlockchain;
 document.getElementById("topUpBtn").onclick = topUp;
